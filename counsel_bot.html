@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>학생 상담 봇</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f7;font-family:Arial,sans-serif;color:#1f2937}
+.app{display:grid;grid-template-columns:minmax(280px,1fr) minmax(340px,2fr);gap:16px;height:100vh;padding:16px}
+.panel{background:white;border-radius:14px;padding:18px;box-shadow:0 4px 16px #0001}
+.profile{display:flex;flex-direction:column;gap:9px}.chat{display:flex;flex-direction:column;min-height:0}
+h2{margin:0 0 6px}label{font-weight:bold;font-size:.9rem}
+input,textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
+textarea{resize:none}.id-row{display:flex;gap:8px}.id-row input{flex:1}
+button{border:0;border-radius:8px;padding:10px 14px;background:#2563eb;color:white;cursor:pointer;font:inherit}
+button:hover{background:#1d4ed8}.id-row button{white-space:nowrap}
+.messages{flex:1;overflow:auto;background:#f8fafc;border-radius:10px;padding:12px;margin:10px 0}
+.message{max-width:82%;margin:8px 0;padding:10px 12px;border-radius:12px;white-space:pre-wrap}
+.user{margin-left:auto;background:#2563eb;color:white}.bot{background:#e2e8f0}
+.quick,.composer{display:flex;gap:8px;flex-wrap:wrap}.quick{margin-bottom:10px}
+.quick button{background:#e0e7ff;color:#3730a3}.composer textarea{flex:1;height:58px}
+.status{min-height:20px;color:#64748b;font-size:.9rem}.finish{background:#475569}
+@media(max-width:700px){.app{grid-template-columns:1fr;height:auto}.chat{min-height:620px}}
+</style>
+</head>
+<body>
+<main class="app">
+<section class="panel profile">
+<h2>학생 프로필</h2>
+<label>이름</label><input id="name" placeholder="예: 홍길동">
+<label>학번</label><div class="id-row"><input id="studentId" placeholder="예: 20261234"><button id="lookup">조회</button></div>
+<label>희망 학과</label><input id="major" placeholder="예: 컴퓨터공학과">
+<label>강점 과목</label><input id="strength" placeholder="예: 정보, 수학">
+<label>세특/동아리 키워드</label><textarea id="activities" placeholder="핵심 활동과 성과"></textarea>
+<label>현재 고민</label><textarea id="concern" placeholder="지금 가장 고민되는 점"></textarea>
+<button id="saveProfile">프로필 파일 저장</button>
+<div id="profileStatus" class="status"></div>
+</section>
+<section class="panel chat">
+<h2>AI 상담</h2>
+<div id="messages" class="messages"></div>
+<div class="quick">
+<button data-question="내 프로필을 바탕으로 세특에 넣을 내용을 추천해줘.">세특 추천</button>
+<button data-question="내 프로필을 바탕으로 예상 면접 질문을 만들어줘.">면접 질문</button>
+<button data-question="내 관심 분야와 관련된 독서 추천과 읽는 이유를 알려줘.">독서 추천</button>
+</div>
+<div class="composer"><textarea id="question" placeholder="궁금한 점을 입력하세요"></textarea><button id="send">전송</button></div>
+<div id="chatStatus" class="status"></div>
+<button id="finish" class="finish">상담 기록 저장</button>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const profileFields=["name","studentId","major","strength","activities","concern"];
+const messages=$("messages");
+const add=(text,type)=>{
+ const el=document.createElement("div");
+ el.className=`message ${type}`;
+ el.textContent=text;
+ messages.append(el);
+ messages.scrollTop=messages.scrollHeight;
+};
+async function api(url,options){
+ const response=await fetch(url,options);
+ const data=await response.json();
+ if(!response.ok)throw new Error(data.error||"요청에 실패했습니다.");
+ return data;
+}
+function clearProfileInput(){
+ ["name","major","strength","activities","concern"].forEach(id=>$(id).value="");
+ messages.replaceChildren();
+}
+async function lookup(){
+ const studentId=$("studentId").value.trim();
+ if(!studentId){$("profileStatus").textContent="학번을 입력하세요.";return}
+ clearProfileInput();
+ $("profileStatus").textContent="조회 중...";
+ try{
+  const result=await api(`/api/lookup?studentId=${encodeURIComponent(studentId)}`);
+  if(result.profileExists){
+   profileFields.forEach(id=>$(id).value=result.profile[id]||"");
+  }
+  if(result.historyCount>0){
+   result.history.forEach(item=>{add(item.question,"user");add(item.answer,"bot")});
+   $("profileStatus").textContent=`기존 상담 이력 ${result.historyCount}건이 있습니다. 상담을 이어갑니다.`;
+  }else{
+   $("profileStatus").textContent=result.profileExists
+    ? "기존 프로필은 있지만 상담 이력이 없습니다."
+    : "기존 데이터가 없습니다. 새 프로필을 입력하세요.";
+  }
+ }catch(error){
+  $("profileStatus").textContent=error.message;
+ }
+}
+$("lookup").onclick=lookup;
+$("studentId").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();lookup()}};
+$("saveProfile").onclick=async()=>{
+ const profile=Object.fromEntries(profileFields.map(id=>[id,$(id).value.trim()]));
+ try{
+  await api("/api/profile",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(profile)});
+  $("profileStatus").textContent="개인 프로필을 저장했습니다.";
+ }catch(error){$("profileStatus").textContent=error.message}
+};
+async function send(question){
+ if(!question.trim())return;
+ const studentId=$("studentId").value.trim();
+ if(!studentId){$("chatStatus").textContent="학번을 입력하고 조회하세요.";return}
+ const button=$("send");
+ button.disabled=true;
+ $("chatStatus").textContent="답변을 생성하는 중...";
+ add(question,"user");
+ try{
+  const result=await api("/api/counsel",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({studentId,question})});
+  add(result.answer,"bot");
+  $("question").value="";
+  $("chatStatus").textContent="상담 이력이 저장되었습니다.";
+ }catch(error){$("chatStatus").textContent=error.message}
+ finally{button.disabled=false}
+}
+$("send").onclick=()=>send($("question").value);
+$("question").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send($("question").value)}};
+document.querySelectorAll("[data-question]").forEach(button=>button.onclick=()=>send(button.dataset.question));
+$("finish").onclick=()=>{
+ messages.replaceChildren();
+ $("question").value="";
+ $("chatStatus").textContent="상담이 종료되어 화면을 초기화했습니다.";
+};
+</script>
+</body>
+</html>

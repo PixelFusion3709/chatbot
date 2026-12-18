@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.streamlit/*
+!.streamlit/secrets.toml.example
+__pycache__/
+*.py[cod]
+profiles/*.json
+histories/*.json
+student_profile.json
+counsel_history.json
